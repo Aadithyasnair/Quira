@@ -1,0 +1,23 @@
+# Python virtual environment (isolated to this folder)
+venv/
+
+# Python cache
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.Python
+
+# OS junk
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Editor dirs
+.vscode/
+.idea/
+*.suo
+*.user
+
+# Logs
+*.log
