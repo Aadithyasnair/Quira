@@ -60,7 +60,16 @@ class QuiraHandler(http.server.SimpleHTTPRequestHandler):
         self.end_headers()
 
     def log_message(self, fmt, *args):
-        # Only show meaningful requests (skip asset noise)
+        # If this is an error report (code 404, message File not found)
+        if "code" in fmt:
+            req = getattr(self, "requestline", "")
+            skip = (".js", ".css", ".png", ".ico", ".svg", ".woff")
+            if any(s in req for s in skip):
+                return
+            print(f"  → Error: {fmt % args} (for request: '{req}')")
+            return
+
+        # Normal request logging
         path = args[0] if args else ""
         skip = (".js", ".css", ".png", ".ico", ".svg", ".woff")
         if any(s in str(path) for s in skip):
