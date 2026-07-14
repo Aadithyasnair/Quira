@@ -95,6 +95,16 @@
         </svg>
       </button>
 
+      <!-- Manage Models -->
+      <button class="footer-btn" id="manageModelsBtn" title="Manage & pull models" style="position:relative;">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+          <polyline points="7 10 12 15 17 10"/>
+          <line x1="12" y1="15" x2="12" y2="3"/>
+        </svg>
+        <span class="download-badge" id="downloadBadge" style="display:none; position:absolute; top:2px; right:2px; width:6px; height:6px; background:#ff6b35; border-radius:50%;"></span>
+      </button>
+
       <!-- Settings -->
       <button class="footer-btn" id="settingsBtn" title="Settings">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -260,6 +270,76 @@
       <div class="modal-footer">
         <button class="btn-secondary" id="settingsCancel">Cancel</button>
         <button class="btn-primary" id="settingsSave">Save</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Manage Models Modal ────────────────────────────────────── -->
+  <div class="modal-overlay" id="modelsModal" style="display:none;">
+    <div class="modal">
+      <div class="modal-header">
+        <h2>Manage Models</h2>
+        <button class="modal-close" id="modelsClose">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <line x1="18" y1="6" x2="6" y2="18"/>
+            <line x1="6" y1="6" x2="18" y2="18"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="modal-body">
+        <div class="setting-group">
+          <label class="setting-label">Select Model to Pull</label>
+          <div style="display:flex; flex-direction:column; gap:8px;">
+            
+            <!-- Popular Models Dropdown -->
+            <select id="pullModelNameSelect" class="setting-input" style="font-family:var(--font-mono); font-size:12px;">
+              <option value="">-- Choose a model --</option>
+              <option value="deepseek-r1">DeepSeek-R1 (1.5B, 8B, 14B, 32B, 70B reasoning)</option>
+              <option value="llama3.2">Llama 3.2 (1B/3B lightweight)</option>
+              <option value="llama3.1">Llama 3.1 (8B/70B high quality)</option>
+              <option value="gemma2">Gemma 2 (2B/9B Google assistant)</option>
+              <option value="qwen2.5-coder">Qwen 2.5 Coder (1.5B/7B/14B code expert)</option>
+              <option value="qwen2.5">Qwen 2.5 (0.5B to 72B general assistant)</option>
+              <option value="mistral">Mistral (7B French assistant)</option>
+              <option value="phi3.5">Phi 3.5 (3.8B Microsoft model)</option>
+              <option value="smollm">SmolLM (135M/360M/1.7B ultra-small)</option>
+              <option value="nemotron">Llama-3.1-Nemotron (70B Nvidia model)</option>
+              <option value="codellama">CodeLlama (code assistant)</option>
+              <option value="custom">Custom (Type name manually...)</option>
+            </select>
+
+            <!-- Custom Model Name Input (shown if "custom" selected above) -->
+            <input type="text" id="pullModelNameInput" class="setting-input" placeholder="Enter model name (e.g. dolphin-llama3)" style="display:none;" />
+
+            <!-- Remote Tags Dropdown (populated dynamically) -->
+            <div style="display:flex; flex-direction:column; gap:4px;">
+              <label class="setting-label" style="font-size:9px; color:var(--fg-3);">Select Model Tag / Size</label>
+              <select id="pullModelTagSelect" class="setting-input" style="font-family:var(--font-mono); font-size:12px;">
+                <option value="">-- Select a tag --</option>
+              </select>
+            </div>
+
+            <!-- Custom Tag Input (shown if custom selected or manual name entered) -->
+            <input type="text" id="pullModelCustomTag" class="setting-input" placeholder="Enter custom tag (e.g. latest, 8b-instruct-q4_K_M)" style="display:none;" />
+          </div>
+
+          <button class="btn-primary" id="pullModelActionBtn" style="margin-top:10px; display:flex; align-items:center; justify-content:center; gap:6px;">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" width="12" height="12">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+              <polyline points="7 10 12 15 17 10"/>
+              <line x1="12" y1="15" x2="12" y2="3"/>
+            </svg>
+            Pull Model
+          </button>
+        </div>
+
+        <div class="setting-group">
+          <label class="setting-label">Active Downloads</label>
+          <div class="active-downloads-container" id="activeDownloadsList" style="border:var(--border-s); padding:10px; min-height:60px; background:var(--bg-2); display:flex; flex-direction:column; gap:10px;">
+            <div class="no-active-downloads" id="noActiveDownloads" style="color:var(--fg-3); font-family:var(--font-mono); font-size:11px; text-align:center; padding:10px 0;">No active downloads.</div>
+          </div>
+        </div>
       </div>
     </div>
   </div>

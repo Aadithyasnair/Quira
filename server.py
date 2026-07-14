@@ -46,6 +46,82 @@ class QuiraHandler(http.server.SimpleHTTPRequestHandler):
             return EXTRA_TYPES[ext]
         return super().guess_type(path)
 
+    def do_GET(self):
+        # Handle remote tags lookup
+        if self.path.startswith("/api/remote-tags"):
+            self.handle_remote_tags()
+            return
+        super().do_GET()
+
+    def handle_remote_tags(self):
+        import urllib.request
+        import urllib.parse
+        import json
+        import re
+
+        # Parse query params
+        parsed = urllib.parse.urlparse(self.path)
+        params = urllib.parse.parse_qs(parsed.query)
+        model = params.get("model", [""])[0].strip()
+
+        if not model:
+            self.send_response(400)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps({"error": "Missing model parameter"}).encode("utf-8"))
+            return
+
+        # Fetch tags from ollama.com/library/<model>/tags
+        url = f"https://ollama.com/library/{model}/tags"
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"})
+
+        try:
+            with urllib.request.urlopen(req) as r:
+                html = r.read().decode("utf-8")
+            
+            # Clean whitespaces
+            html_clean = re.sub(r'\s+', ' ', html)
+
+            # Find matches of href="/library/<model>:([^"]+)"
+            escaped_model = re.escape(model)
+            tag_pattern = f'href="/library/{escaped_model}:([^"]+)"'
+            matches = re.findall(tag_pattern, html_clean)
+
+            unique_tags = []
+            for tag in matches:
+                if tag not in unique_tags:
+                    unique_tags.append(tag)
+
+            results = []
+            for tag in unique_tags:
+                tag_pos = html_clean.find(f'href="/library/{model}:{tag}"')
+                if tag_pos != -1:
+                    sub = html_clean[tag_pos:tag_pos+1000]
+                    # size match
+                    size_match = re.search(r'([0-9.]+(?:GB|MB))', sub)
+                    size = size_match.group(1) if size_match else '?'
+                    
+                    # time match
+                    time_match = re.search(r'(\d+ (?:year|month|day|hour|minute)s? ago)', sub)
+                    time = time_match.group(1) if time_match else '?'
+
+                    results.append({
+                        "tag": tag,
+                        "size": size,
+                        "time": time
+                    })
+
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps(results).encode("utf-8"))
+
+        except Exception as e:
+            self.send_response(500)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
+
     def end_headers(self):
         # CORS — allow the page to call Ollama on localhost:11434
         self.send_header("Access-Control-Allow-Origin",  "*")
