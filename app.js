@@ -24,6 +24,9 @@ let fileContext      = null;   // {name, text, type} — in-memory only, NEVER p
 let availableModels  = [];
 let selectedModel    = '';
 
+// ── Background Downloads State ──────────────────────────────
+let activeDownloads = {}; // key: modelName, value: { name, status, completed, total, error }
+
 // Smart scroll: only auto-scroll if user is already near the bottom
 let autoScrollEnabled = true;
 
@@ -42,6 +45,11 @@ const pdfPreviewBar     = $('pdfPreviewBar');
 const pdfFileName       = $('pdfFileName');
 const pdfRemoveBtn      = $('pdfRemoveBtn');
 const pdfInput          = $('pdfInput');
+
+// Download modal references
+const modelsModal       = $('modelsModal');
+const activeDownloadsList = $('activeDownloadsList');
+const downloadBadge     = $('downloadBadge');
 
 // ── Markdown / Highlight / KaTeX Setup ──────────────────────
 document.addEventListener('DOMContentLoaded', () => {
@@ -283,6 +291,42 @@ function bindEvents() {
   $('settingsModal').addEventListener('click', e => {
     if (e.target === $('settingsModal')) closeSettings();
   });
+
+  // Manage Models Modal
+  $('manageModelsBtn').addEventListener('click', openModelsModal);
+  $('modelsClose').addEventListener('click', closeModelsModal);
+  $('modelsModal').addEventListener('click', e => {
+    if (e.target === $('modelsModal')) closeModelsModal();
+  });
+  
+  $('pullModelNameSelect').addEventListener('change', () => {
+    const val = $('pullModelNameSelect').value;
+    const isCustom = val === 'custom';
+    $('pullModelNameInput').style.display = isCustom ? 'block' : 'none';
+    
+    if (isCustom) {
+      // For custom inputs, we show custom tag field and hide tags dropdown
+      $('pullModelTagSelect').parentElement.style.display = 'none';
+      $('pullModelCustomTag').style.display = 'block';
+    } else if (val === '') {
+      // Empty selection
+      $('pullModelTagSelect').parentElement.style.display = 'block';
+      $('pullModelTagSelect').innerHTML = '<option value="">-- Select a tag --</option>';
+      $('pullModelCustomTag').style.display = 'none';
+    } else {
+      // Popular model selected
+      $('pullModelTagSelect').parentElement.style.display = 'block';
+      $('pullModelCustomTag').style.display = 'none';
+      fetchRemoteTags(val);
+    }
+  });
+
+  $('pullModelTagSelect').addEventListener('change', () => {
+    const val = $('pullModelTagSelect').value;
+    $('pullModelCustomTag').style.display = val === 'custom' ? 'block' : 'none';
+  });
+  
+  $('pullModelActionBtn').addEventListener('click', startModelPull);
 
   // Temperature range display
   $('temperature').addEventListener('input', e => {
@@ -875,6 +919,323 @@ function saveSettings() {
   showToast('Settings saved!', 'success');
   checkServer();
   fetchModels();
+}
+
+// ── Model Downloader (Pull API) ───────────────────────────────
+function openModelsModal() {
+  modelsModal.style.display = 'flex';
+  renderActiveDownloads();
+}
+
+function closeModelsModal() {
+  modelsModal.style.display = 'none';
+}
+
+function updateDownloadBadge() {
+  const activeCount = Object.keys(activeDownloads).length;
+  downloadBadge.style.display = activeCount > 0 ? 'block' : 'none';
+}
+
+function renderActiveDownloads() {
+  const listEl = activeDownloadsList;
+  const noDownloadsEl = $('noActiveDownloads');
+  
+  // Clear list children (except baseline message)
+  const items = listEl.querySelectorAll('.downloading-item-card');
+  items.forEach(el => el.remove());
+  
+  const activeKeys = Object.keys(activeDownloads);
+  if (activeKeys.length === 0) {
+    noDownloadsEl.style.display = 'block';
+    return;
+  }
+  noDownloadsEl.style.display = 'none';
+
+  activeKeys.forEach(key => {
+    const dl = activeDownloads[key];
+    const card = document.createElement('div');
+    card.className = 'downloading-item-card';
+    
+    // Calculate percentage
+    let pctText = '0%';
+    let fillWidth = '0%';
+    let detailText = dl.status || 'Starting…';
+
+    if (dl.total && dl.completed) {
+      const pct = ((dl.completed / dl.total) * 100).toFixed(1);
+      pctText = `${pct}%`;
+      fillWidth = `${pct}%`;
+      
+      const compGB = (dl.completed / 1024 / 1024 / 1024).toFixed(2);
+      const totalGB = (dl.total / 1024 / 1024 / 1024).toFixed(2);
+      
+      let speedAndEta = '';
+      if (dl.speedText) speedAndEta += ` · ${dl.speedText}`;
+      if (dl.etaText)   speedAndEta += ` · ${dl.etaText}`;
+
+      detailText = `${compGB} GB / ${totalGB} GB${speedAndEta} (${dl.status})`;
+    }
+
+    card.innerHTML = `
+      <div class="downloading-item-header">
+        <span class="downloading-item-name">${escapeHtml(dl.name)}</span>
+        <span class="downloading-item-status ${dl.error ? 'download-error-msg' : ''}">
+          ${dl.error ? 'Error' : pctText}
+        </span>
+      </div>
+      <div class="download-progress-bar-wrapper">
+        <div class="download-progress-bar-fill" style="width: ${fillWidth};"></div>
+      </div>
+      <div class="download-progress-text-row">
+        <span>${escapeHtml(detailText)}</span>
+      </div>
+    `;
+    listEl.appendChild(card);
+  });
+}
+
+async function fetchRemoteTags(modelName) {
+  const select = $('pullModelTagSelect');
+  select.disabled = true;
+  select.innerHTML = '<option value="">Loading tags from library…</option>';
+  
+  try {
+    const r = await fetch(`/api/remote-tags?model=${encodeURIComponent(modelName)}`);
+    if (!r.ok) throw new Error(`Status ${r.status}`);
+    const data = await r.json();
+    
+    if (data.error) throw new Error(data.error);
+    if (!Array.isArray(data) || data.length === 0) {
+      throw new Error('No tags found in registry.');
+    }
+    
+    select.innerHTML = '';
+    
+    // Add remote tags options
+    data.forEach(item => {
+      const opt = document.createElement('option');
+      opt.value = item.tag;
+      opt.textContent = `${item.tag} (${item.size}) — ${item.time}`;
+      // auto-select latest if present
+      if (item.tag === 'latest') opt.selected = true;
+      select.appendChild(opt);
+    });
+    
+    // Add custom tag options
+    const customOpt = document.createElement('option');
+    customOpt.value = 'custom';
+    customOpt.textContent = 'Custom Tag...';
+    select.appendChild(customOpt);
+    
+  } catch (err) {
+    select.innerHTML = `<option value="">Error: ${escapeHtml(err.message)}</option>`;
+    showToast(`Could not load tags: ${err.message}`, 'error');
+  } finally {
+    select.disabled = false;
+  }
+}
+
+async function startModelPull() {
+  const selectVal = $('pullModelNameSelect').value;
+  if (!selectVal) {
+    showToast('Please select a model first.', 'error');
+    return;
+  }
+  
+  let modelName = selectVal;
+  let activeTag = '';
+  
+  if (selectVal === 'custom') {
+    modelName = $('pullModelNameInput').value.trim();
+    if (!modelName) {
+      showToast('Please enter custom model name.', 'error');
+      return;
+    }
+    activeTag = $('pullModelCustomTag').value.trim();
+    if (!activeTag) {
+      showToast('Please enter tag name.', 'error');
+      return;
+    }
+  } else {
+    // Selected popular model name
+    const tagSelect = $('pullModelTagSelect').value;
+    if (!tagSelect) {
+      showToast('Please select a model tag.', 'error');
+      return;
+    }
+    if (tagSelect === 'custom') {
+      activeTag = $('pullModelCustomTag').value.trim();
+      if (!activeTag) {
+        showToast('Please enter a custom tag.', 'error');
+        return;
+      }
+    } else {
+      activeTag = tagSelect;
+    }
+  }
+
+  const modelIdentifier = `${modelName}:${activeTag}`;
+  if (activeDownloads[modelIdentifier]) {
+    showToast('This model is already downloading.', 'error');
+    return;
+  }
+
+  // Clear inputs
+  $('pullModelNameSelect').value = '';
+  $('pullModelNameInput').value = '';
+  $('pullModelNameInput').style.display = 'none';
+  $('pullModelTagSelect').innerHTML = '<option value="">-- Select a tag --</option>';
+  $('pullModelCustomTag').value = '';
+  $('pullModelCustomTag').style.display = 'none';
+
+  showToast(`Pulling ${modelIdentifier} in background…`, 'success');
+  
+  // Start pulling
+  activeDownloads[modelIdentifier] = {
+    name: modelIdentifier,
+    status: 'Initiating request…',
+    completed: 0,
+    total: 0,
+    startTime: Date.now(),
+    speedText: '',
+    etaText: '',
+    error: null
+  };
+
+  updateDownloadBadge();
+  if (modelsModal.style.display === 'flex') {
+    renderActiveDownloads();
+  }
+
+  // Execute background stream reader
+  runBackgroundPullStream(modelIdentifier);
+}
+
+async function runBackgroundPullStream(modelIdentifier) {
+  try {
+    const url = `${state.settings.serverUrl}/api/pull`;
+    const resp = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: modelIdentifier, stream: true })
+    });
+
+    if (!resp.ok) {
+      throw new Error(`Ollama returned status ${resp.status}`);
+    }
+
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop(); // keep leftovers for next chunk
+
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        try {
+          const json = JSON.parse(line);
+          
+          // Update downloading state
+          if (activeDownloads[modelIdentifier]) {
+            const dl = activeDownloads[modelIdentifier];
+            dl.status = json.status || 'Downloading…';
+            if (json.completed !== undefined) {
+              dl.completed = json.completed;
+            }
+            if (json.total !== undefined) {
+              dl.total = json.total;
+            }
+            
+            // Calculate speed and ETA
+            if (dl.total && dl.completed && dl.startTime) {
+              const elapsedSeconds = (Date.now() - dl.startTime) / 1000;
+              if (elapsedSeconds > 0.5) {
+                const speedBytesSec = dl.completed / elapsedSeconds;
+                
+                // Human readable speed
+                let speedStr = '';
+                if (speedBytesSec > 1024 * 1024 * 1024) {
+                  speedStr = `${(speedBytesSec / 1024 / 1024 / 1024).toFixed(1)} GB/s`;
+                } else if (speedBytesSec > 1024 * 1024) {
+                  speedStr = `${(speedBytesSec / 1024 / 1024).toFixed(1)} MB/s`;
+                } else {
+                  speedStr = `${(speedBytesSec / 1024).toFixed(0)} KB/s`;
+                }
+                dl.speedText = speedStr;
+                
+                // Human readable ETA
+                const remainingBytes = dl.total - dl.completed;
+                if (remainingBytes > 0) {
+                  const etaSeconds = remainingBytes / speedBytesSec;
+                  if (etaSeconds > 3600) {
+                    const h = Math.floor(etaSeconds / 3600);
+                    const m = Math.floor((etaSeconds % 3600) / 60);
+                    dl.etaText = `${h}h ${m}m remaining`;
+                  } else if (etaSeconds > 60) {
+                    const m = Math.floor(etaSeconds / 60);
+                    const s = Math.floor(etaSeconds % 60);
+                    dl.etaText = `${m}m ${s}s remaining`;
+                  } else {
+                    dl.etaText = `${Math.ceil(etaSeconds)}s remaining`;
+                  }
+                } else {
+                  dl.etaText = 'Writing manifest…';
+                }
+              }
+            }
+            
+            // Check success
+            if (json.status === 'success') {
+              showToast(`Model ${modelIdentifier} downloaded successfully!`, 'success');
+              delete activeDownloads[modelIdentifier];
+              await fetchModels(); // refresh models selection
+              break;
+            }
+          }
+        } catch (e) {
+          // ignore parse errors on broken JSON chunks
+        }
+      }
+
+      // Re-render active downloads list if modal is open
+      if (modelsModal.style.display === 'flex') {
+        renderActiveDownloads();
+      }
+    }
+
+  } catch (err) {
+    showToast(`Failed to pull ${modelIdentifier}: ${err.message}`, 'error');
+    if (activeDownloads[modelIdentifier]) {
+      activeDownloads[modelIdentifier].error = true;
+      activeDownloads[modelIdentifier].status = err.message;
+      if (modelsModal.style.display === 'flex') {
+        renderActiveDownloads();
+      }
+      // Leave in list for 6 seconds so they see the error, then clean up
+      setTimeout(() => {
+        delete activeDownloads[modelIdentifier];
+        updateDownloadBadge();
+        if (modelsModal.style.display === 'flex') {
+          renderActiveDownloads();
+        }
+      }, 6000);
+    }
+  } finally {
+    // If successfully pulled or exited loops
+    if (activeDownloads[modelIdentifier] && activeDownloads[modelIdentifier].status === 'success') {
+      delete activeDownloads[modelIdentifier];
+    }
+    updateDownloadBadge();
+    if (modelsModal.style.display === 'flex') {
+      renderActiveDownloads();
+    }
+  }
 }
 
 async function updateStorageDisplay() {
